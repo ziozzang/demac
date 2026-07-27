@@ -83,6 +83,21 @@ func TestMakeTempRenamePath(t *testing.T) {
 	}
 }
 
+func TestDirectoryContainsExactName(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	mustWriteFile(t, root, "report.txt")
+
+	found, err := directoryContainsExactName(root, "report.txt")
+	if err != nil {
+		t.Fatalf("directoryContainsExactName: %v", err)
+	}
+	if !found {
+		t.Fatal("expected exact name to be found")
+	}
+}
+
 func mustMkdirAll(t *testing.T, root, rel string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, rel), 0o755); err != nil {

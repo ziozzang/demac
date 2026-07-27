@@ -21,9 +21,10 @@ type entry struct {
 }
 
 type summary struct {
-	removed int
-	renamed int
-	skipped int
+	removed     int
+	renamed     int
+	skipped     int
+	unconverted int
 }
 
 func normalizeRoot(root string, dryRun, verbose bool) error {
@@ -51,6 +52,10 @@ func normalizeRoot(root string, dryRun, verbose bool) error {
 	fmt.Printf("removed junk files: %d\n", result.removed)
 	fmt.Printf("renamed files/directories: %d\n", result.renamed)
 	fmt.Printf("skipped inaccessible entries: %d\n", result.skipped)
+	fmt.Printf("unable to store NFC names: %d\n", result.unconverted)
+	if result.unconverted > 0 {
+		return fmt.Errorf("%d name(s) could not be stored as NFC; this filesystem normalizes names to NFD", result.unconverted)
+	}
 	return nil
 }
 
@@ -164,6 +169,17 @@ func processEntries(entries []entry, dryRun, verbose bool) (summary, error) {
 					}
 					return result, err
 				}
+				stored, verifyErr := directoryContainsExactName(filepath.Dir(target), normalized)
+				if verifyErr != nil {
+					return result, verifyErr
+				}
+				if !stored {
+					result.unconverted++
+					if verbose {
+						fmt.Fprintf(os.Stderr, "unable to store NFC name %s\n", target)
+					}
+					continue
+				}
 				result.renamed++
 				if verbose {
 					fmt.Printf("rename %s -> %s\n", item.path, target)
@@ -223,6 +239,17 @@ func processEntries(entries []entry, dryRun, verbose bool) (summary, error) {
 			}
 			return result, err
 		}
+		stored, verifyErr := directoryContainsExactName(filepath.Dir(target), normalized)
+		if verifyErr != nil {
+			return result, verifyErr
+		}
+		if !stored {
+			result.unconverted++
+			if verbose {
+				fmt.Fprintf(os.Stderr, "unable to store NFC name %s\n", target)
+			}
+			continue
+		}
 		result.renamed++
 		if verbose {
 			fmt.Printf("rename %s -> %s\n", item.path, target)
@@ -234,6 +261,19 @@ func processEntries(entries []entry, dryRun, verbose bool) (summary, error) {
 
 func isPermissionError(err error) bool {
 	return errors.Is(err, fs.ErrPermission)
+}
+
+func directoryContainsExactName(dir, name string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range entries {
+		if item.Name() == name {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func renameViaTemp(source, target string) error {
