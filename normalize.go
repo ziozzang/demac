@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
-var errNormalizeFailed = errors.New("corefoundation normalization failed")
+var errNormalizeFailed = errors.New("unicode normalization failed")
 
 type entry struct {
 	path  string
@@ -173,11 +175,27 @@ func isMacOSJunk(name string) bool {
 		return true
 	}
 	switch name {
-	case ".DS_Store", ".AppleDouble", ".LSOverride", ".TemporaryItems", ".Trashes":
+	case ".AppleDB",
+		".AppleDesktop",
+		".AppleDouble",
+		".com.apple.timemachine.donotpresent",
+		".DocumentRevisions-V100",
+		".DS_Store",
+		".fseventsd",
+		".LSOverride",
+		".Spotlight-V100",
+		".TemporaryItems",
+		".Trashes",
+		".Trash",
+		".VolumeIcon.icns":
 		return true
 	default:
 		return false
 	}
+}
+
+func normalizeToNFC(input string) (string, error) {
+	return norm.NFC.String(input), nil
 }
 
 func sameFileContents(left, right string) (bool, error) {

@@ -11,6 +11,7 @@ var version = "dev"
 
 const (
 	updateRepo = "ziozzang/demac"
+	author     = "ziozzang@gmail.com"
 	projectURL = "https://github.com/ziozzang/demac"
 )
 
@@ -34,7 +35,7 @@ func run(ctx context.Context, args []string) error {
 		fmt.Println(version)
 		return nil
 	case "about":
-		fmt.Printf("demac %s\nGitHub: %s\n", version, projectURL)
+		fmt.Printf("demac %s\nAuthor: %s\nGitHub: %s\n", version, author, projectURL)
 		return nil
 	case "help", "-h", "--help":
 		usage()

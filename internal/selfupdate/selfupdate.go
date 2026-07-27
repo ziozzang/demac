@@ -71,11 +71,18 @@ func (r Release) Find(name string) (Asset, bool) {
 }
 
 func AssetName(ver string) (string, error) {
-	if runtime.GOOS != "darwin" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		return "", fmt.Errorf("no release build for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	arch := map[string]string{"amd64": "x86_64", "arm64": "arm64"}[runtime.GOARCH]
-	return fmt.Sprintf("demac_%s_darwin_%s", ver, arch), nil
+	switch runtime.GOOS {
+	case "darwin", "linux":
+		return fmt.Sprintf("demac_%s_%s_%s", ver, runtime.GOOS, arch), nil
+	case "windows":
+		return fmt.Sprintf("demac_%s_windows_%s.exe", ver, arch), nil
+	default:
+		return "", fmt.Errorf("no release build for %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
 }
 
 func Compare(a, b string) int {
