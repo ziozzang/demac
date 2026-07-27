@@ -23,23 +23,25 @@ type entry struct {
 type summary struct {
 	removed int
 	renamed int
+	skipped int
 }
 
-func normalizeRoot(root string, dryRun bool) error {
+func normalizeRoot(root string, dryRun, verbose bool) error {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
 	}
 
-	entries, err := collectEntries(absRoot)
+	entries, inaccessible, err := collectEntries(absRoot, verbose)
 	if err != nil {
 		return fmt.Errorf("scan filesystem: %w", err)
 	}
 
-	result, err := processEntries(entries, dryRun)
+	result, err := processEntries(entries, dryRun, verbose)
 	if err != nil {
 		return fmt.Errorf("process entries: %w", err)
 	}
+	result.skipped += inaccessible
 
 	mode := "applied"
 	if dryRun {
@@ -48,13 +50,25 @@ func normalizeRoot(root string, dryRun bool) error {
 	fmt.Printf("%s changes under %s\n", mode, absRoot)
 	fmt.Printf("removed junk files: %d\n", result.removed)
 	fmt.Printf("renamed files/directories: %d\n", result.renamed)
+	fmt.Printf("skipped inaccessible entries: %d\n", result.skipped)
 	return nil
 }
 
-func collectEntries(root string) ([]entry, error) {
+func collectEntries(root string, verbose bool) ([]entry, int, error) {
 	entries := make([]entry, 0, 128)
+	inaccessible := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if isPermissionError(walkErr) {
+				inaccessible++
+				if verbose {
+					fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", path, walkErr)
+				}
+				if d != nil && d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			return walkErr
 		}
 		if path == root {
@@ -66,10 +80,14 @@ func collectEntries(root string) ([]entry, error) {
 		}
 		depth := strings.Count(rel, string(os.PathSeparator)) + 1
 		entries = append(entries, entry{path: path, depth: depth})
+		if d.IsDir() && isMacOSJunk(d.Name()) {
+			// Metadata directories can be unreadable even when their parent is accessible.
+			return filepath.SkipDir
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	sort.Slice(entries, func(i, j int) bool {
@@ -78,10 +96,10 @@ func collectEntries(root string) ([]entry, error) {
 		}
 		return entries[i].path > entries[j].path
 	})
-	return entries, nil
+	return entries, inaccessible, nil
 }
 
-func processEntries(entries []entry, dryRun bool) (summary, error) {
+func processEntries(entries []entry, dryRun, verbose bool) (summary, error) {
 	var result summary
 
 	for _, item := range entries {
@@ -90,7 +108,16 @@ func processEntries(entries []entry, dryRun bool) (summary, error) {
 			if dryRun {
 				fmt.Printf("remove %s\n", item.path)
 			} else if err := os.RemoveAll(item.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				if isPermissionError(err) {
+					if verbose {
+						fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", item.path, err)
+					}
+					result.skipped++
+					continue
+				}
 				return result, err
+			} else if verbose {
+				fmt.Printf("remove %s\n", item.path)
 			}
 			result.removed++
 			continue
@@ -117,28 +144,68 @@ func processEntries(entries []entry, dryRun bool) (summary, error) {
 				if errors.Is(statErr, os.ErrNotExist) {
 					continue
 				}
+				if isPermissionError(statErr) {
+					if verbose {
+						fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", item.path, statErr)
+					}
+					result.skipped++
+					continue
+				}
 				return result, statErr
 			}
 			if os.SameFile(sourceInfo, targetInfo) {
 				if err := renameViaTemp(item.path, target); err != nil {
+					if isPermissionError(err) {
+						if verbose {
+							fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", item.path, err)
+						}
+						result.skipped++
+						continue
+					}
 					return result, err
 				}
 				result.renamed++
+				if verbose {
+					fmt.Printf("rename %s -> %s\n", item.path, target)
+				}
 				continue
 			}
 
 			same, compareErr := sameFileContents(item.path, target)
 			if compareErr != nil {
+				if isPermissionError(compareErr) {
+					if verbose {
+						fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", item.path, compareErr)
+					}
+					result.skipped++
+					continue
+				}
 				return result, compareErr
 			}
 			if same {
 				if err := os.Remove(item.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					if isPermissionError(err) {
+						if verbose {
+							fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", item.path, err)
+						}
+						result.skipped++
+						continue
+					}
 					return result, err
 				}
 				result.renamed++
+				if verbose {
+					fmt.Printf("remove duplicate %s\n", item.path)
+				}
 				continue
 			}
 			return result, fmt.Errorf("rename collision: %s -> %s", item.path, target)
+		} else if isPermissionError(err) {
+			if verbose {
+				fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", target, err)
+			}
+			result.skipped++
+			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return result, err
 		}
@@ -147,12 +214,26 @@ func processEntries(entries []entry, dryRun bool) (summary, error) {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
+			if isPermissionError(err) {
+				if verbose {
+					fmt.Fprintf(os.Stderr, "skip inaccessible %s: %v\n", item.path, err)
+				}
+				result.skipped++
+				continue
+			}
 			return result, err
 		}
 		result.renamed++
+		if verbose {
+			fmt.Printf("rename %s -> %s\n", item.path, target)
+		}
 	}
 
 	return result, nil
+}
+
+func isPermissionError(err error) bool {
+	return errors.Is(err, fs.ErrPermission)
 }
 
 func renameViaTemp(source, target string) error {

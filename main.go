@@ -61,7 +61,7 @@ func usage() {
 	fmt.Print(`demac - normalize macOS Hangul filenames and remove Finder junk
 
 Usage:
-  demac [--root DIR] [--dry-run]
+  demac [--root DIR] [--dry-run] [--verbose]
   demac update [--check] [--force]
   demac version
   demac about
@@ -78,6 +78,7 @@ func cmdNormalize(args []string) error {
 	fs := flag.NewFlagSet("demac", flag.ContinueOnError)
 	root := fs.String("root", ".", "target directory to process")
 	dryRun := fs.Bool("dry-run", false, "print planned changes without applying them")
+	verbose := fs.Bool("verbose", false, "print each change and inaccessible entry")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -87,5 +88,5 @@ func cmdNormalize(args []string) error {
 	if fs.NArg() == 1 {
 		*root = fs.Arg(0)
 	}
-	return normalizeRoot(*root, *dryRun)
+	return normalizeRoot(*root, *dryRun, *verbose)
 }

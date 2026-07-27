@@ -36,7 +36,7 @@ func TestCollectEntriesSortsDeepestFirst(t *testing.T) {
 	mustWriteFile(t, root, "a/file.txt")
 	mustWriteFile(t, root, "a/b/file.txt")
 
-	entries, err := collectEntries(root)
+	entries, _, err := collectEntries(root, false)
 	if err != nil {
 		t.Fatalf("collectEntries: %v", err)
 	}
@@ -45,6 +45,22 @@ func TestCollectEntriesSortsDeepestFirst(t *testing.T) {
 	}
 	if entries[0].depth < entries[len(entries)-1].depth {
 		t.Fatalf("entries not sorted deepest first: first=%d last=%d", entries[0].depth, entries[len(entries)-1].depth)
+	}
+}
+
+func TestCollectEntriesDoesNotDescendIntoJunkDirectory(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	mustMkdirAll(t, root, ".Spotlight-V100/index")
+	mustWriteFile(t, root, ".Spotlight-V100/index/data")
+
+	entries, _, err := collectEntries(root, false)
+	if err != nil {
+		t.Fatalf("collectEntries: %v", err)
+	}
+	if len(entries) != 1 || filepath.Base(entries[0].path) != ".Spotlight-V100" {
+		t.Fatalf("entries = %#v, want only .Spotlight-V100", entries)
 	}
 }
 
